@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.8.1 - 2026-12-10
+
+### Changed
+- Dependencies updated: ureq 3 (used by the update check and the internet benchmark), tui-chart 0.7, and the latest compatible versions of the other libraries.
+
 ## 1.8.0 - 2026-12-10
 
 ### Added
