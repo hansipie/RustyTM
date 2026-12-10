@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.8.0 - 2026-12-10
 
 ### Added
 - Open files page: the open file descriptors of every process (process, PID, fd number, type, target and detail: file size, socket endpoints and state, anon inode kind, device numbers). A type bar filters by type with one key each (`f` files, `d` directories, `v` devices, `p` pipes, `s` sockets, `i` anon inodes such as eventfd, epoll and dmabuf, `o` other, `a` all, `t`/`T` to cycle) and shows how many of each there are. `P` keeps only the selected row's process, the selection stays on the same descriptor when the list reloads, `Enter` shows its position, open mode and flags, `g` goes to the process, `C` copies the target, `/` filters by text. Reloads every 5 seconds.
