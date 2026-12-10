@@ -1,4 +1,5 @@
 use crate::bench::{self, Bench, BenchResult, Kind};
+use crate::collect::fds::{self, FdKind, FdResult, OpenFd};
 use crate::collect::health::HealthResult;
 use crate::collect::inventory::{self as inv, App as InstalledApp, ConnResult, ModuleResult, Service, Session, Startup};
 use crate::collect::proc::{self, Proc, ProcSampler};
@@ -16,29 +17,30 @@ use std::time::{Duration, Instant};
 
 mod mcp_tools;
 
-pub const PAGES: [&str; 19] = [
-    "Summary", "Processes", "Performance", "Connections", "Thermals", "Battery", "Power & Freq", "Disk Space", "Disk Health", "Installed Apps", "App history", "Startup apps", "Services", "Drivers", "Users", "System Info", "Flight Recorder", "Benchmarks", "Settings",
+pub const PAGES: [&str; 20] = [
+    "Summary", "Processes", "Performance", "Connections", "Open files", "Thermals", "Battery", "Power & Freq", "Disk Space", "Disk Health", "Installed Apps", "App history", "Startup apps", "Services", "Drivers", "Users", "System Info", "Flight Recorder", "Benchmarks", "Settings",
 ];
 pub const N_PAGES: usize = PAGES.len();
 pub const P_SUMMARY: usize = 0;
 pub const P_PROCESSES: usize = 1;
 pub const P_PERF: usize = 2;
-pub const P_THERMAL: usize = 4;
-pub const P_BATTERY: usize = 5;
-pub const P_APPHIST: usize = 10;
-pub const P_STARTUP: usize = 11;
-pub const P_USERS: usize = 14;
-pub const P_SERVICES: usize = 12;
-pub const P_SYSINFO: usize = 15;
-pub const P_POWER: usize = 6;
-pub const P_RECORDER: usize = 16;
 pub const P_CONN: usize = 3;
-pub const P_APPS: usize = 9;
-pub const P_DRIVERS: usize = 13;
-pub const P_DISK: usize = 7;
-pub const P_BENCH: usize = 17;
-pub const P_HEALTH: usize = 8;
-pub const P_SETTINGS: usize = 18;
+pub const P_FILES: usize = 4;
+pub const P_THERMAL: usize = 5;
+pub const P_BATTERY: usize = 6;
+pub const P_POWER: usize = 7;
+pub const P_DISK: usize = 8;
+pub const P_HEALTH: usize = 9;
+pub const P_APPS: usize = 10;
+pub const P_APPHIST: usize = 11;
+pub const P_STARTUP: usize = 12;
+pub const P_SERVICES: usize = 13;
+pub const P_DRIVERS: usize = 14;
+pub const P_USERS: usize = 15;
+pub const P_SYSINFO: usize = 16;
+pub const P_RECORDER: usize = 17;
+pub const P_BENCH: usize = 18;
+pub const P_SETTINGS: usize = 19;
 
 pub const HIST_LEN: usize = 120;
 /// The battery history is sampled this often (seconds) and keeps `BAT_LEN` samples (3 hours).
@@ -52,6 +54,7 @@ pub fn page_from_name(n: &str) -> Option<usize> {
         ("summary", P_SUMMARY), ("processes", P_PROCESSES), ("process", P_PROCESSES), ("performance", P_PERF), ("apphistory", P_APPHIST), ("history", P_APPHIST), ("startup", P_STARTUP), ("startupapps", P_STARTUP), ("users", P_USERS), ("services", P_SERVICES),
         ("sysinfo", P_SYSINFO), ("systeminfo", P_SYSINFO), ("powerfreq", P_POWER), ("powerandfreq", P_POWER), ("power", P_POWER), ("thermals", P_THERMAL), ("thermal", P_THERMAL), ("temperatures", P_THERMAL), ("temps", P_THERMAL), ("battery", P_BATTERY), ("batteries", P_BATTERY), ("bat", P_BATTERY),
         ("recorder", P_RECORDER), ("flightrecorder", P_RECORDER), ("flight", P_RECORDER), ("connections", P_CONN), ("networkconnections", P_CONN),
+        ("openfiles", P_FILES), ("files", P_FILES), ("fd", P_FILES), ("fds", P_FILES), ("filedescriptors", P_FILES), ("lsof", P_FILES),
         ("installedapps", P_APPS), ("apps", P_APPS), ("drivers", P_DRIVERS), ("kernelmodules", P_DRIVERS), ("diskspace", P_DISK), ("disk", P_DISK), ("benchmarks", P_BENCH), ("benchmark", P_BENCH), ("diskhealth", P_HEALTH), ("health", P_HEALTH), ("smart", P_HEALTH), ("settings", P_SETTINGS),
     ];
     alias.iter().find(|(a, _)| *a == n).map(|x| x.1)
@@ -291,7 +294,13 @@ pub struct App {
     conn_bg: Bg<ConnResult>,
     pub conn_scope: usize,
     pub show_ipc: bool,
-    pub apps: Vec<InstalledApp>,
+    pub fds: Option<FdResult>,
+    fds_bg: Bg<FdResult>,
+    /// Open files page: only this descriptor type (None = all)
+    pub fd_kind: Option<FdKind>,
+    /// Open files page: only this process (None = all)
+    pub fd_pid: Option<i32>,
+    pub apps:Vec<InstalledApp>,
     apps_bg: Bg<Vec<InstalledApp>>,
     health_bg: Bg<HealthResult>,
     pub health: Option<HealthResult>,
@@ -461,6 +470,10 @@ impl App {
             conn_bg: Bg::new(),
             conn_scope: 0,
             show_ipc: false,
+            fds: None,
+            fds_bg: Bg::new(),
+            fd_kind: None,
+            fd_pid: None,
             apps: vec![],
             apps_bg: Bg::new(),
             health_bg: Bg::new(),
@@ -780,6 +793,9 @@ impl App {
         if let Some(v) = self.conn_bg.poll() {
             self.conns = Some(v);
         }
+        if let Some(v) = self.fds_bg.poll() {
+            self.set_fds(v);
+        }
         if let Some(v) = self.apps_bg.poll() {
             self.apps = v;
             self.apps_loaded = true;
@@ -863,6 +879,7 @@ impl App {
             P_USERS => self.sess_bg.busy(),
             P_SERVICES => self.svc_bg.busy(),
             P_CONN => self.conn_bg.busy(),
+            P_FILES => self.fds_bg.busy(),
             P_HEALTH => self.health_bg.busy(),
             P_APPS => self.apps_bg.busy() || self.uninstall_bg.busy(),
             P_DRIVERS => self.mods_bg.busy(),
@@ -878,6 +895,7 @@ impl App {
             P_USERS => self.sess_bg.spawn(inv::sessions),
             P_SERVICES => self.svc_bg.spawn(inv::services),
             P_CONN => self.conn_bg.spawn(inv::connections),
+            P_FILES => self.fds_bg.spawn(fds::collect),
             P_APPS => self.apps_bg.spawn(inv::installed_apps),
             P_DRIVERS => self.mods_bg.spawn(inv::modules),
             P_HEALTH => self.health_bg.spawn(crate::collect::health::disks),
@@ -897,7 +915,7 @@ impl App {
     fn periodic_refresh(&mut self) {
         let every = match self.page {
             P_CONN => 3,
-            P_SERVICES | P_USERS => 5,
+            P_SERVICES | P_USERS | P_FILES => 5,
             P_DRIVERS => 10,
             P_DISK => 5,
             _ => return,
@@ -1011,6 +1029,48 @@ impl App {
             .collect()
     }
 
+    /// Open files page rows matching the process scope and the text filter, of any type.
+    fn fd_scope(&self) -> impl Iterator<Item = &OpenFd> {
+        let f = &self.filter[P_FILES];
+        let q = f.to_lowercase();
+        let pid = self.fd_pid;
+        self.fds.iter().flat_map(|r| r.fds.iter()).filter(move |x| {
+            pid.is_none_or(|p| x.pid == p)
+                && (q.is_empty() || x.pid.to_string() == *f || x.name.to_lowercase().contains(&q) || x.target.to_lowercase().contains(&q) || x.detail.to_lowercase().contains(&q))
+        })
+    }
+
+    /// Open files page rows: scope, text filter and type filter applied.
+    pub fn fd_view(&self) -> Vec<&OpenFd> {
+        self.fd_scope().filter(|x| self.fd_kind.is_none_or(|k| x.kind == k)).collect()
+    }
+
+    /// Replaces the Open files list, keeping the selection on the same (PID, fd). When that
+    /// descriptor is gone, the row that now sits in its place (the next one in PID, fd order) is
+    /// selected. The list scrolls by as many rows as the selection moved, so it stays put on screen.
+    fn set_fds(&mut self, r: FdResult) {
+        let old = self.sel[P_FILES];
+        let key = self.fd_view().get(old).map(|x| (x.pid, x.fd));
+        self.fds = Some(r);
+        let Some(key) = key else { return };
+        let v = self.fd_view();
+        // rows are sorted by (PID, fd): the first one not before the key is the same descriptor or its successor
+        let new = v.iter().position(|x| (x.pid, x.fd) >= key).unwrap_or(v.len().saturating_sub(1));
+        drop(v);
+        self.sel[P_FILES] = new;
+        let off = &mut self.offset[P_FILES];
+        *off = if new >= old { *off + (new - old) } else { off.saturating_sub(old - new) };
+    }
+
+    /// Rows of each type in the current scope and text filter, in `FdKind::ALL` order.
+    pub fn fd_counts(&self) -> [usize; FdKind::ALL.len()] {
+        let mut n = [0; FdKind::ALL.len()];
+        for x in self.fd_scope() {
+            n[x.kind as usize] += 1;
+        }
+        n
+    }
+
     pub fn module_view(&self) -> Vec<&inv::Module> {
         let Some(m) = &self.mods else { return vec![] };
         m.modules.iter().filter(|x| (!self.mods_loaded_only || x.loaded) && self.matches(P_DRIVERS, &[&x.name, &x.source, &x.state])).collect()
@@ -1087,6 +1147,7 @@ impl App {
             P_THERMAL => self.thermal_view().len(),
             P_BATTERY => self.batteries.len(),
             P_CONN => self.scope_conns().len(),
+            P_FILES => self.fd_view().len(),
             P_APPS => self.app_view().len(),
             P_DRIVERS => self.module_view().len(),
             P_RECORDER => self.traces.len(),
@@ -1201,6 +1262,7 @@ impl App {
             P_SYSINFO => self.key_sysinfo(k),
             P_RECORDER => self.key_recorder(k),
             P_CONN => self.key_conn(k),
+            P_FILES => self.key_files(k),
             P_APPS => {
                 match k.code {
                     KeyCode::Char('p') => self.show_pkgs = !self.show_pkgs,
@@ -1514,6 +1576,10 @@ impl App {
                     self.say("Searching online…");
                 }
             }
+            KeyCode::Char('F') => {
+                let pid = self.proc_sel;
+                self.show_open_files(Some(pid));
+            }
             KeyCode::Char('m') => match proc::sample_report(self.procs(), &data_dir().join("reports")) {
                 Ok(p) => self.say(format!("The file was written to: {}", p.display())),
                 Err(e) => self.say(format!("The sample report could not be written: {e}")),
@@ -1710,6 +1776,77 @@ impl App {
                     self.goto(P_PROCESSES);
                 }
             }
+            _ => {}
+        }
+    }
+
+    /// Shows the open files of one process (or of all when `pid` is None), every type.
+    pub fn show_open_files(&mut self, pid: Option<i32>) {
+        self.fd_pid = pid;
+        self.fd_kind = None;
+        self.filter[P_FILES].clear();
+        self.sel[P_FILES] = 0;
+        self.goto(P_FILES);
+    }
+
+    fn key_files(&mut self, k: KeyEvent) {
+        let selected = self.fd_view().get(self.sel[P_FILES]).map(|x| (*x).clone());
+        let kind = match k.code {
+            KeyCode::Char('a') => Some(None),
+            KeyCode::Char(c) => FdKind::ALL.iter().find(|x| x.key() == c).map(|x| Some(*x)),
+            _ => None,
+        };
+        if let Some(kind) = kind {
+            self.fd_kind = kind;
+            self.sel[P_FILES] = 0;
+            return;
+        }
+        match k.code {
+            // cycle: All → File → … → Other → All
+            KeyCode::Char('t') | KeyCode::Char('T') => {
+                let n = FdKind::ALL.len() + 1;
+                let cur = self.fd_kind.map_or(0, |x| x as usize + 1);
+                let next = if k.code == KeyCode::Char('t') { (cur + 1) % n } else { (cur + n - 1) % n };
+                self.fd_kind = if next == 0 { None } else { Some(FdKind::ALL[next - 1]) };
+                self.sel[P_FILES] = 0;
+            }
+            KeyCode::Char('P') => {
+                if self.fd_pid.is_some() {
+                    self.fd_pid = None;
+                } else if let Some(x) = &selected {
+                    self.fd_pid = Some(x.pid);
+                }
+                self.sel[P_FILES] = 0;
+            }
+            KeyCode::Char('g') => {
+                if let Some(x) = selected {
+                    self.proc_sel = x.pid;
+                    self.goto(P_PROCESSES);
+                }
+            }
+            KeyCode::Enter => {
+                if let Some(x) = selected {
+                    let mut t = format!("{}\n\nProcess:     {} (PID {})\nDescriptor:  {}\nType:        {}\n", x.target, x.name, x.pid, x.fd, x.kind.label());
+                    if !x.detail.is_empty() {
+                        t += &format!("Detail:      {}\n", x.detail);
+                    }
+                    t += "\n";
+                    for l in fds::fdinfo(x.pid, x.fd) {
+                        t += &l;
+                        t.push('\n');
+                    }
+                    self.overlay = Some(Overlay { title: format!("Open file: {} fd {}", x.name, x.fd), text: t, scroll: 0 });
+                }
+            }
+            KeyCode::Char('C') => {
+                if let Some(x) = selected {
+                    crate::draw::copy_osc52(&x.target);
+                    self.say("Target copied");
+                }
+            }
+            // the text filter is cleared first (global Esc), then the process scope
+            KeyCode::Esc => self.fd_pid = None,
+            KeyCode::Char('r') => self.refresh_page(P_FILES),
             _ => {}
         }
     }
@@ -1975,5 +2112,64 @@ mod tests {
         a.on_key(key(KeyCode::Char('d')));
         a.on_key(key(KeyCode::Enter));
         assert_eq!(a.filter[P_SERVICES], "sshd");
+    }
+
+    #[test]
+    fn open_files_type_keys_and_process_scope() {
+        let mut a = App::new(Settings::default());
+        a.page = P_FILES;
+        let fd = |pid, n, kind, target: &str| OpenFd { pid, name: format!("p{pid}"), fd: n, kind, target: target.into(), detail: String::new() };
+        a.fds = Some(FdResult {
+            fds: vec![fd(1, 0, FdKind::Device, "/dev/null"), fd(1, 3, FdKind::Socket, "socket:[1]"), fd(2, 4, FdKind::Socket, "socket:[2]"), fd(2, 5, FdKind::Pipe, "pipe:[3]")],
+            procs: 2,
+            denied: 0,
+        });
+        assert_eq!(a.fd_view().len(), 4);
+        a.on_key(key(KeyCode::Char('s')));
+        assert_eq!(a.fd_kind, Some(FdKind::Socket));
+        assert_eq!(a.fd_view().len(), 2);
+        // counts ignore the type filter, so the bar shows what each key would list
+        assert_eq!(a.fd_counts()[FdKind::Pipe as usize], 1);
+        a.on_key(key(KeyCode::Char('t')));
+        assert_eq!(a.fd_kind, Some(FdKind::Anon));
+        a.on_key(key(KeyCode::Char('T')));
+        a.on_key(key(KeyCode::Char('T')));
+        assert_eq!(a.fd_kind, Some(FdKind::Pipe));
+        a.on_key(key(KeyCode::Char('a')));
+        assert_eq!(a.fd_kind, None);
+        // P keeps the selected row's process only; Esc goes back to every process
+        a.on_key(key(KeyCode::End));
+        a.on_key(key(KeyCode::Char('P')));
+        assert_eq!(a.fd_pid, Some(2));
+        assert!(a.fd_view().iter().all(|x| x.pid == 2));
+        a.on_key(key(KeyCode::Esc));
+        assert_eq!(a.fd_pid, None);
+        // the text filter matches targets
+        a.filter[P_FILES] = "/dev".into();
+        assert_eq!(a.fd_view().len(), 1);
+    }
+
+    #[test]
+    fn open_files_reload_keeps_the_selected_descriptor() {
+        let mut a = App::new(Settings::default());
+        let fd = |pid, n| OpenFd { pid, name: format!("p{pid}"), fd: n, kind: FdKind::File, target: format!("/f{pid}-{n}"), detail: String::new() };
+        let res = |fds: Vec<OpenFd>| FdResult { fds, procs: 0, denied: 0 };
+        a.set_fds(res(vec![fd(1, 0), fd(1, 1), fd(2, 0), fd(2, 5), fd(3, 0)]));
+        a.sel[P_FILES] = 3; // (2, 5)
+        a.offset[P_FILES] = 2;
+        // two descriptors opened before it: it moves down two rows, and the list scrolls with it
+        a.set_fds(res(vec![fd(1, 0), fd(1, 1), fd(1, 2), fd(2, 0), fd(2, 3), fd(2, 5), fd(3, 0)]));
+        assert_eq!(a.sel[P_FILES], 5);
+        assert_eq!(a.offset[P_FILES], 4);
+        let x = a.fd_view()[a.sel[P_FILES]];
+        assert_eq!((x.pid, x.fd), (2, 5));
+        // closed: the next descriptor in (PID, fd) order takes its place
+        a.set_fds(res(vec![fd(1, 0), fd(2, 0), fd(3, 0)]));
+        let x = a.fd_view()[a.sel[P_FILES]];
+        assert_eq!((x.pid, x.fd), (3, 0));
+        assert_eq!(a.offset[P_FILES], 1); // still the second row on screen
+        // nothing after it: the last row
+        a.set_fds(res(vec![fd(1, 0), fd(2, 0)]));
+        assert_eq!(a.sel[P_FILES], 1);
     }
 }

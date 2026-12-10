@@ -99,6 +99,7 @@ pub fn draw(f: &mut Frame, a: &mut App) {
         P_BATTERY => battery(f, c, a),
         P_RECORDER => recorder(f, c, a),
         P_CONN => connections(f, c, a),
+        P_FILES => open_files(f, c, a),
         P_APPS => installed(f, c, a),
         P_DRIVERS => drivers(f, c, a),
         P_HEALTH => health(f, c, a),
@@ -134,7 +135,7 @@ fn hints(a: &App) -> &'static str {
             Some(Dev::Mem) | None => "↑↓ device  ? help",
             Some(_) => "↑↓ device  c combined  ? help",
         },
-        P_PROCESSES => "Enter details  x terminate  X tree  K kill  p/c stop/cont  s signal  n nice  a affinity  t tree  e exited  </> sort  o order  / filter  ? help",
+        P_PROCESSES => "Enter details  F open files  x terminate  X tree  K kill  p/c stop/cont  s signal  n nice  a affinity  t tree  e exited  </> sort  o order  / filter  ? help",
         P_STARTUP => "Space enable/disable  r reload  / filter",
         P_USERS => "l lock  d disconnect  M manage accounts  r reload",
         P_SERVICES => "s start  x stop  R restart  e enable/disable  g process  r reload  / filter",
@@ -143,6 +144,7 @@ fn hints(a: &App) -> &'static str {
         P_BATTERY => "↑↓ battery  (the graphs fill in as time passes; forecast = current power held constant)",
         P_RECORDER => "r record/stop  s save  d discard  Enter replay  o open file  (replay: Space play  ,/. step  x close)",
         P_CONN => "a all  l listening  p public  t IPC  g process  r reload  / filter",
+        P_FILES => "a all  f d v p s i o type  t/T cycle  P this process only  Enter details  g process  C copy  r reload  / filter",
         P_APPS => "u uninstall  p packages without desktop entries  r reload  / filter",
         P_HEALTH => "r reload",
         P_DRIVERS => "Enter details  l loaded only  r reload  / filter",
@@ -1273,6 +1275,74 @@ fn connections(f: &mut Frame, area: Rect, a: &mut App) {
     f.render_widget(Paragraph::new(det).wrap(Wrap { trim: true }).block(block("Selected connection route", a)), v[1]);
 }
 
+fn open_files(f: &mut Frame, area: Rect, a: &mut App) {
+    use crate::collect::fds::{self, FdKind};
+    let v = Layout::default().direction(Direction::Vertical).constraints([Constraint::Length(3), Constraint::Min(6), Constraint::Length(7)]).split(area);
+    // type filter bar: key, name and count of each type; the active one highlighted
+    let counts = a.fd_counts();
+    let on = Style::new().fg(Color::Black).bg(accent(a)).add_modifier(Modifier::BOLD);
+    let mut spans = vec![Span::styled(format!(" a All {} ", counts.iter().sum::<usize>()), if a.fd_kind.is_none() { on } else { Style::new() }), Span::raw(" ")];
+    for (i, k) in FdKind::ALL.iter().enumerate() {
+        let st = if a.fd_kind == Some(*k) { on } else if counts[i] == 0 { Style::new().fg(Color::DarkGray) } else { Style::new() };
+        spans.push(Span::styled(format!(" {} {} {} ", k.key(), k.plural(), counts[i]), st));
+        spans.push(Span::raw(" "));
+    }
+    let scope = match a.fd_pid {
+        Some(pid) => {
+            let name = a.procs().iter().find(|p| p.pid == pid).map(|p| p.name.clone()).unwrap_or_else(|| "exited".into());
+            format!("Type — process {name} (PID {pid}), Esc for all")
+        }
+        None => "Type".into(),
+    };
+    f.render_widget(Paragraph::new(Line::from(spans)).block(block(scope, a)), v[0]);
+
+    let view = a.fd_view();
+    let det: Vec<Line> = match view.get(a.sel[P_FILES]) {
+        Some(x) => {
+            let mut l = vec![Line::from(format!("{} (PID {}) fd {} — {}", x.name, x.pid, x.fd, x.kind.label())), Line::from(x.target.clone())];
+            let info = fds::fdinfo(x.pid, x.fd);
+            if !x.detail.is_empty() {
+                l.push(Line::from(x.detail.clone()));
+            }
+            l.push(Line::from(info.into_iter().take(2).collect::<Vec<_>>().join("   ")));
+            l
+        }
+        None => vec![Line::from(if a.fds.is_none() { "Reading open files…" } else { "No open file matches" })],
+    };
+    let total = view.len();
+    let mut warn = String::new();
+    if let Some(r) = &a.fds {
+        if r.denied > 0 {
+            warn = format!("{} of {} processes could not be read (other users'); run as root to see them all.", r.denied, r.denied + r.procs);
+        }
+    }
+    let kind = a.fd_kind.map_or("all types".to_string(), |k| k.plural().to_lowercase());
+    let t = page_title(a, P_FILES, &kind);
+    let mut off = a.offset[P_FILES];
+    table_lazy(
+        f,
+        v[1],
+        t,
+        &["Process", "PID", "FD", "Type", "Target", "Detail"],
+        &[Constraint::Length(16), Constraint::Length(8), Constraint::Length(5), Constraint::Length(10), Constraint::Fill(3), Constraint::Fill(2)],
+        total,
+        |i| {
+            let x = view[i];
+            vec![x.name.clone(), x.pid.to_string(), x.fd.to_string(), x.kind.label().to_string(), x.target.clone(), x.detail.clone()]
+        },
+        a.sel[P_FILES],
+        &mut off,
+        a,
+    );
+    drop(view);
+    a.offset[P_FILES] = off;
+    let mut det = det;
+    if !warn.is_empty() {
+        det.push(Line::from(Span::styled(warn, Style::new().fg(Color::Yellow))));
+    }
+    f.render_widget(Paragraph::new(det).wrap(Wrap { trim: true }).block(block("Selected descriptor", a)), v[2]);
+}
+
 fn installed(f: &mut Frame, area: Rect, a: &mut App) {
     let v = Layout::default().direction(Direction::Vertical).constraints([Constraint::Min(6), Constraint::Length(5)]).split(area);
     let av = a.app_view();
@@ -1650,7 +1720,7 @@ fn overlays(f: &mut Frame, area: Rect, a: &App) {
         f.render_widget(Paragraph::new(vec![Line::from(text), Line::from(""), Line::from("y / Enter = yes     any other key = no")]).wrap(Wrap { trim: true }).block(block("Confirm", a)), r);
     }
     if a.help {
-        let text = "Pages:   Tab / Shift-Tab / [ ] / ← →\nQuit:    q or Ctrl-C        Filter: /  (Esc clears)\nSidebar: b                   Status bar: B\nRun new task: N              Help: ?\n\nProcesses:  ↑↓ PgUp PgDn  Enter details  x terminate (SIGTERM)  K kill (SIGKILL)\n            X terminate/force the whole tree (x then X)  p suspend  c continue\n            s send signal  n nice  a affinity  t tree  Space fold  E fold all\n            e show exited  v values/percent  < > sort column  o order  C copy cmdline\n            Y copy name  W search online  m write a sample report\n\nPerformance:  ↑↓ device  g CPU graph mode (CPU only)  K kernel times (CPU only)\n               c combine disks, networks and GPUs (All disks / All networks / All GPUs)\n\nThermals:  ↑↓ / n p cycle sensors  v dashboard / single sensor  f or Enter full screen\n          (full screen: ←→ also cycle, Esc or f to leave)\n\nFlight Recorder:  r record  s save  d discard  Enter replay  Space play/pause  ,/. step\n                  PgUp/PgDn ±30 samples  x close replay\n\nDisk space:  Enter measure selected disk  c choose folder to measure\n\nBenchmarks:  a all  c cpu  d disk  g gpu  i internet  f folder  C clear history";
+        let text = "Pages:   Tab / Shift-Tab / [ ] / ← →\nQuit:    q or Ctrl-C        Filter: /  (Esc clears)\nSidebar: b                   Status bar: B\nRun new task: N              Help: ?\n\nProcesses:  ↑↓ PgUp PgDn  Enter details  x terminate (SIGTERM)  K kill (SIGKILL)\n            X terminate/force the whole tree (x then X)  p suspend  c continue\n            s send signal  n nice  a affinity  t tree  Space fold  E fold all\n            e show exited  v values/percent  < > sort column  o order  C copy cmdline\n            Y copy name  W search online  m write a sample report  F open files\n\nOpen files:  a all types  f files  d directories  v devices  p pipes  s sockets\n             i anon inodes (eventfd, epoll…)  o other  t/T cycle types\n             P only the selected row's process (Esc or P: all)  Enter details\n             g go to process  C copy target  r reload\n\nPerformance:  ↑↓ device  g CPU graph mode (CPU only)  K kernel times (CPU only)\n               c combine disks, networks and GPUs (All disks / All networks / All GPUs)\n\nThermals:  ↑↓ / n p cycle sensors  v dashboard / single sensor  f or Enter full screen\n          (full screen: ←→ also cycle, Esc or f to leave)\n\nFlight Recorder:  r record  s save  d discard  Enter replay  Space play/pause  ,/. step\n                  PgUp/PgDn ±30 samples  x close replay\n\nDisk space:  Enter measure selected disk  c choose folder to measure\n\nBenchmarks:  a all  c cpu  d disk  g gpu  i internet  f folder  C clear history";
         let w = text.lines().map(|l| l.chars().count()).max().unwrap_or(0) as u16 + 2;
         let r = centered(area, w, text.lines().count() as u16 + 2);
         f.render_widget(Clear, r);

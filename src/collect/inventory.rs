@@ -134,7 +134,11 @@ pub struct ConnResult {
 }
 
 pub fn connections() -> ConnResult {
-    let owners = socket_owners();
+    connections_with(&socket_owners())
+}
+
+/// The socket tables, with owners already known (socket inode → processes holding it).
+pub fn connections_with(owners: &HashMap<u64, Vec<(i32, String)>>) -> ConnResult {
     let mut conns = Vec::new();
     let mut warnings = Vec::new();
     let tcp_states = ["", "Established", "SYN sent", "SYN received", "FIN wait 1", "FIN wait 2", "Time wait", "Closed", "Close wait", "Last ACK", "Listening", "Closing"];

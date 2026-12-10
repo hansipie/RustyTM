@@ -540,6 +540,17 @@ pub const TOOLS: &[Tool] = &[
         ),
     ),
     read(
+        "get_open_files",
+        "Open file descriptors of every process (Open files page): process, fd number, type, target and detail (file size, socket endpoints, anon inode kind...), with counts per type.",
+        props!(
+            r#""type": {"type": "string", "enum": ["all", "file", "directory", "device", "pipe", "socket", "anon", "other"], "description": "default all"}"#,
+            r#""pid": {"type": "integer", "description": "only this process"}"#,
+            filter!(),
+            r#""limit": {"type": "integer", "description": "default 300"}"#,
+            r#""refresh": {"type": "boolean", "description": "collect again even if recent"}"#,
+        ),
+    ),
+    read(
         "get_kernel_modules",
         "Kernel modules / drivers (Drivers page). Give a name for one module's full details and unload hint.",
         props!(r#""name": {"type": "string"}"#, filter!(), r#""loaded_only": {"type": "boolean"}"#, r#""limit": {"type": "integer", "description": "default 300"}"#, r#""refresh": {"type": "boolean"}"#),
@@ -608,7 +619,7 @@ pub const TOOLS: &[Tool] = &[
         action: true,
         destructive: false,
     },
-    Tool { name: "show_page", description: "Switch the RustyTM screen to a page (summary, processes, performance, connections, thermals, battery, power, disk-space, disk-health, apps, app-history, startup, services, drivers, users, system-info, recorder, benchmarks, settings).", props: r#"{"page": {"type": "string"}}"#, required: &["page"], action: true, destructive: false },
+    Tool { name: "show_page", description: "Switch the RustyTM screen to a page (summary, processes, performance, connections, open-files, thermals, battery, power, disk-space, disk-health, apps, app-history, startup, services, drivers, users, system-info, recorder, benchmarks, settings).", props: r#"{"page": {"type": "string"}}"#, required: &["page"], action: true, destructive: false },
 ];
 
 pub fn is_action(name: &str) -> bool {

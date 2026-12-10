@@ -1,3 +1,4 @@
+pub mod fds;
 pub mod gpuproc;
 pub mod health;
 pub mod inventory;

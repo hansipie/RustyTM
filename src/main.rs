@@ -21,8 +21,8 @@ const HELP: &str = "RustyTM — task manager for Linux
 USAGE: rustytm [OPTIONS]
        rustytm update       check crates.io and reinstall the latest version (via cargo)
 
-  --page=<name>        open on a page (summary, processes, performance, connections, thermals,
-                       battery, power-freq, disk-space, disk-health, installed-apps,
+  --page=<name>        open on a page (summary, processes, performance, connections,
+                       open-files, thermals, battery, power-freq, disk-space, disk-health, installed-apps,
                        app-history, startup, services, drivers, users, system-info,
                        flight-recorder, benchmarks, settings)
   --dump=<page>        render one page as plain text (80x40..) and exit; no terminal needed
@@ -233,6 +233,7 @@ fn self_test(w: u16, h: u16) {
             P_USERS => format!("{} sessions, {} users", a.sessions.len(), a.users_view().len()),
             P_SERVICES => format!("{} services", a.services.len()),
             P_CONN => format!("{} sockets in scope", a.scope_conns().len()),
+            P_FILES => a.fds.as_ref().map(|r| format!("{} open files in {} processes ({} unreadable)", r.fds.len(), r.procs, r.denied)).unwrap_or_default(),
             P_APPS => format!("{} apps (+{} packages)", a.apps.iter().filter(|x| !x.packages_only).count(), a.apps.iter().filter(|x| x.packages_only).count()),
             P_DRIVERS => a.mods.as_ref().map(|m| format!("{} modules, {} loaded", m.modules.len(), m.modules.iter().filter(|x| x.loaded).count())).unwrap_or_default(),
             P_HEALTH => a.health.as_ref().map(|h| format!("{} disks", h.disks.len())).unwrap_or_default(),

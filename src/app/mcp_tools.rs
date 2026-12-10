@@ -322,6 +322,31 @@ impl App {
                 let n = all.len();
                 json!({ "count": n, "connections": all.into_iter().take(limit(a, 300)).collect::<Vec<_>>(), "warnings": c.warnings })
             }
+            "get_open_files" => {
+                let kind = match arg_str(a, "type").filter(|t| !t.trim().is_empty() && *t != "all") {
+                    Some(t) => Some(crate::collect::fds::FdKind::from_name(t).ok_or_else(|| format!("unknown type '{t}'"))?),
+                    None => None,
+                };
+                if !self.mcp_ensure(P_FILES, 5, a, first) {
+                    return Ok(None);
+                }
+                let Some(r) = &self.fds else { return Ok(None) };
+                let pid = a.get("pid").and_then(Value::as_i64);
+                let q = filter_arg(a);
+                let mut counts: std::collections::BTreeMap<&str, usize> = Default::default();
+                let all: Vec<Value> = r
+                    .fds
+                    .iter()
+                    .filter(|x| pid.is_none_or(|p| x.pid as i64 == p))
+                    .filter(|x| hit(&q, &[&x.name, &x.target, &x.detail]))
+                    .inspect(|x| *counts.entry(x.kind.label()).or_default() += 1)
+                    .filter(|x| kind.is_none_or(|k| x.kind == k))
+                    .map(|x| json!({ "pid": x.pid, "process": x.name, "fd": x.fd, "type": x.kind.label(), "target": x.target, "detail": x.detail }))
+                    .collect();
+                let n = all.len();
+                let warn = (r.denied > 0).then(|| format!("{} of {} processes could not be read (other users'); run as root to see them all.", r.denied, r.denied + r.procs));
+                json!({ "count": n, "count_by_type": counts, "open_files": all.into_iter().take(limit(a, 300)).collect::<Vec<_>>(), "warning": warn })
+            }
             "get_kernel_modules" => {
                 if !self.mcp_ensure(P_DRIVERS, 10, a, first) {
                     return Ok(None);

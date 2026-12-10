@@ -40,7 +40,8 @@ Pages: Summary, Processes (tree, signals, nice, affinity, details, GPU and VRAM 
 network/GPU, see below), App history, Startup apps, Users, Services, System Info (export; memory and Wi-Fi details), Power & Freq,
 Thermals (one graph per temperature sensor: dashboard or single-sensor view, `↑↓` to cycle, `v` to switch, `f` for
 full screen), Battery (laptop and peripheral batteries: status, energy, power, health, cycles, charge and power graphs with a
-forecast to empty or full), Flight Recorder (record, save, validate, replay), Connections, Installed Apps (uninstall with `u`), Drivers (kernel
+forecast to empty or full), Flight Recorder (record, save, validate, replay), Connections, Open files (every process's open file descriptors,
+filtered by type: files, directories, devices, pipes, sockets, anon inodes; `F` on Processes opens one process's), Installed Apps (uninstall with `u`), Drivers (kernel
 modules), Disk Space (scanner), Benchmarks (CPU, disk, GPU, internet), Disk Health (SMART), Settings. Press `?` for keys.
 
 GPU page (Performance has one entry per GPU, and `c` switches to a single "All GPUs" entry):
@@ -101,7 +102,7 @@ and `get_settings` never returns it.
 
 Read tools (always available): `get_overview`, `get_cpu`, `get_memory`, `get_disks`, `get_network`,
 `get_gpus` (with per-process GPU use), `get_history`, `list_processes` (filter, sort, limit),
-`get_process` (full details), `get_sensors`, `get_batteries`, `get_connections`, `get_kernel_modules`,
+`get_process` (full details), `get_sensors`, `get_batteries`, `get_connections`, `get_open_files`, `get_kernel_modules`,
 `get_installed_apps`, `get_disk_health`, `get_startup_apps`, `get_services`, `get_users`,
 `get_system_info`, `get_app_history`, `get_disk_scan`, `get_benchmarks`, `get_recorder`, `get_trace`,
 `get_settings`. Data collected in the background (services, connections...) is gathered on demand.
