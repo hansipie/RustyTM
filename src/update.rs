@@ -16,15 +16,17 @@ fn parse_version(v: &str) -> Option<(u64, u64, u64)> {
 
 fn latest_version(timeout: Duration) -> Result<String, String> {
     let url = format!("https://crates.io/api/v1/crates/{CRATE}");
-    let agent = ureq::AgentBuilder::new()
-        .timeout(timeout)
-        .user_agent(&format!("rustytm/{} (update check)", env!("CARGO_PKG_VERSION")))
-        .build();
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(timeout))
+        .user_agent(format!("rustytm/{} (update check)", env!("CARGO_PKG_VERSION")))
+        .build()
+        .into();
     let text = agent
         .get(&url)
         .call()
         .map_err(|e| format!("cannot reach crates.io: {e}"))?
-        .into_string()
+        .body_mut()
+        .read_to_string()
         .map_err(|e| format!("cannot read crates.io response: {e}"))?;
     let body: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("unexpected crates.io response: {e}"))?;
     let c = &body["crate"];

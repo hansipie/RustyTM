@@ -179,7 +179,11 @@ fn disk_run(dir: &Path, st: &Mutex<BenchState>, cancel: &AtomicBool) -> Result<(
 }
 
 fn net_run(st: &Mutex<BenchState>, cancel: &AtomicBool) -> Result<(f64, f64), String> {
-    let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(40)).user_agent("rustytm-internet-benchmark").build();
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(40)))
+        .user_agent("rustytm-internet-benchmark")
+        .build()
+        .into();
     let setp = |label: &str, p: f32| {
         if let Ok(mut s) = st.lock() {
             s.label = label.into();
@@ -189,7 +193,7 @@ fn net_run(st: &Mutex<BenchState>, cancel: &AtomicBool) -> Result<(f64, f64), St
     setp("Testing download speed", 0.0);
     let t = Instant::now();
     let resp = agent.get("https://speed.cloudflare.com/__down?bytes=25000000").call().map_err(|e| e.to_string())?;
-    let mut r = resp.into_reader();
+    let mut r = resp.into_body().into_reader();
     let mut buf = vec![0u8; 64 * 1024];
     let mut got = 0u64;
     loop {
@@ -210,7 +214,7 @@ fn net_run(st: &Mutex<BenchState>, cancel: &AtomicBool) -> Result<(f64, f64), St
     setp("Testing upload speed", 0.5);
     let body = vec![0u8; 10_000_000];
     let t = Instant::now();
-    agent.post("https://speed.cloudflare.com/__up").send_bytes(&body).map_err(|e| e.to_string())?;
+    agent.post("https://speed.cloudflare.com/__up").send(&body[..]).map_err(|e| e.to_string())?;
     let up = body.len() as f64 * 8.0 / t.elapsed().as_secs_f64() / 1e6;
     Ok((down, up))
 }
